@@ -402,7 +402,7 @@ Setup:
    PURCHASE_IMAP_HOST=<imap server>
    PURCHASE_IMAP_USER=facturen@creafluxe.be
    PURCHASE_IMAP_PASSWORD=<password>
-   PURCHASE_IMAP_ALLOWED_FROM=@creafluxe.be      # optional, recommended
+   PURCHASE_IMAP_ALLOWED_FROM=@creafluxe.be,helsen.bart@outlook.be      # optional, recommended
    ```
    `ALLOWED_FROM` is checked against From, Sender and Return-Path, so both a
    manual forward and an automatic forwarding rule from your own mailbox pass.
