@@ -237,6 +237,7 @@ export async function bookPurchaseStockAction(
   const id = str(formData, "id");
   const materialId = str(formData, "materialId");
   const label = str(formData, "label") || null;
+  const sizeNote = str(formData, "sizeNote").slice(0, 60) || null;
   const invoiceQuantity = parseQuantity(str(formData, "invoiceQuantity"), 3);
   const factorRaw = str(formData, "unitsPerItem");
   const unitsPerItem = factorRaw ? parseQuantity(factorRaw, 4) : "1";
@@ -256,6 +257,7 @@ export async function bookPurchaseStockAction(
       unitsPerItem,
       itemPrice,
       label,
+      sizeNote,
       userId: uid,
     });
   } catch (err) {

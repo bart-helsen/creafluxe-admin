@@ -339,6 +339,14 @@ upload / phone photo / forwarded e-mail
   one-click picks; the supplier page lists them (*Vergeten* removes one), the
   material page shows which names map to it. Code: `src/lib/stock-aliases.ts`,
   `src/server/purchases/stockAliases.ts`, `src/components/PurchaseStockForm.tsx`.
+- **Sheets in m²** — sheet materials (plywood, MDF, HDF, plexiglas) are tracked in
+  m², one material per type and thickness. For an m² material the stock form
+  reads the sheet size from the article name (*1220x2440*, *122 × 244 cm*,
+  *1,22x2,44 m*; no unit → guessed from the numbers) or from *Afmeting per stuk*
+  for custom cuts (paste the description), and fills in m² per sheet. A size in
+  *Afmeting* beats a remembered conversion; without any size it warns that one
+  sheet would count as 1 m². The material page's movement form has the same
+  calculator (*Platen omrekenen*). Code: `src/lib/sheet-size.ts`.
 - **Audit** — every status change (and edit) is a `PurchaseInvoiceEvent`, shown
   as a timeline on the invoice.
 - **Later** — a KBC CODA/CSV import can add its own `BankTransaction` table plus
