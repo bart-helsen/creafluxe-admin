@@ -79,6 +79,10 @@ export default async function MaterialDetailPage({
         include: { supplier: true, order: true, createdBy: true },
       },
       bomLines: { include: { product: true } },
+      itemAliases: {
+        include: { supplier: { select: { id: true, name: true } } },
+        orderBy: [{ supplier: { name: "asc" } }, { label: "asc" }],
+      },
     },
   });
   if (!material) notFound();
@@ -603,6 +607,27 @@ export default async function MaterialDetailPage({
         </div>
 
         <div className="detail-side">
+          {/* How suppliers name this material on invoices (learned when booking stock) */}
+          {material.itemAliases.length > 0 && (
+            <section className="panel">
+              <h2>Benamingen op facturen</h2>
+              <ul className="plain-list small">
+                {material.itemAliases.map((a) => (
+                  <li key={a.id}>
+                    <Link href={`/suppliers/${a.supplierId}`} className="link-strong">
+                      {a.supplier.name}
+                    </Link>
+                    : {a.label}
+                    <span className="muted">
+                      {" "}
+                      · 1 stuk = {a.unitsPerItem.toString().replace(".", ",")} {material.unit}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {/* BOM usage */}
           <section className="panel">
             <h2>Gebruikt in producten</h2>

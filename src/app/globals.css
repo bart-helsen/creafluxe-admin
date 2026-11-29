@@ -1599,6 +1599,49 @@ button.tab {
   color: var(--muted);
 }
 
+/* Stock booking on a purchase invoice */
+.stock-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.stock-pick {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stock-pick:hover {
+  border-color: var(--line-hover);
+}
+.stock-pick--active {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.stock-line {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .stock-line {
+    grid-template-columns: 1fr;
+  }
+}
+.stock-hint {
+  margin: 0;
+  color: #067647;
+}
+
 .flag-badge {
   display: inline-block;
   margin-left: 6px;

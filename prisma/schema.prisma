@@ -712,6 +712,7 @@ model Supplier {
   currentForMaterials Material[]       @relation("CurrentSupplier")
   stockMovements     StockMovement[]
   purchaseInvoices   PurchaseInvoice[]
+  itemAliases        SupplierItemAlias[]
 
   @@index([active])
 }
@@ -749,6 +750,7 @@ model Material {
   bomLines          ProductMaterial[]
   offerLineMaterials OfferLineMaterial[] // material use costed on offer lines
   samples           MaterialSample[] // showcase photos specific to this material (per-operation, per-machine)
+  itemAliases       SupplierItemAlias[] // how suppliers name this material on their invoices
 
   // Optional shared photo set: all thicknesses/variants of the same material
   // point to one group and show its photos, so each photo is uploaded once.
@@ -802,6 +804,33 @@ model SupplierMaterial {
   updatedAt DateTime @updatedAt
 
   @@unique([supplierId, materialId])
+  @@index([materialId])
+}
+
+// How a supplier names an item on its invoices, mapped to one of your
+// materials, learned when you book stock from a purchase invoice. Several
+// suppliers (and several sheet sizes from one supplier) can map to the same
+// material; unitsPerItem converts one invoice item into Material.unit
+// (e.g. 1 plaat 1220x2440 = 2.977 m², 1 doos = 50 stuk).
+model SupplierItemAlias {
+  id         String   @id @default(cuid())
+  supplierId String
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  label           String // as written on the invoice (article name and/or code)
+  normalizedLabel String // lower-case, spacing/punctuation folded — the match key
+
+  unitsPerItem  Decimal  @default(1) @db.Decimal(12, 4) // Material.unit per invoice item
+  lastItemPrice Decimal? @db.Decimal(10, 4) // last price per invoice item (excl. VAT)
+
+  useCount   Int      @default(0)
+  lastUsedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([supplierId, normalizedLabel])
   @@index([materialId])
 }
 

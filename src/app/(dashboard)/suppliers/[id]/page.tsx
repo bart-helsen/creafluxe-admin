@@ -5,6 +5,8 @@ import { formatDate, formatEUR } from "@/lib/money";
 import { updateSupplierAction } from "@/lib/inventory-actions";
 import { PURCHASE_STATUS_LABELS } from "@/lib/purchases";
 import SupplierPurchaseFields from "@/components/SupplierPurchaseFields";
+import ActionForm, { SubmitButton } from "@/components/ActionForm";
+import { deleteSupplierItemAliasAction } from "@/lib/purchase-actions";
 
 export default async function SupplierDetailPage({
   params,
@@ -23,6 +25,10 @@ export default async function SupplierDetailPage({
       purchaseInvoices: {
         orderBy: [{ invoiceDate: { sort: "desc", nulls: "first" } }, { receivedAt: "desc" }],
         take: 20,
+      },
+      itemAliases: {
+        include: { material: { select: { id: true, name: true, unit: true } } },
+        orderBy: { label: "asc" },
       },
     },
   });
@@ -85,6 +91,66 @@ export default async function SupplierDetailPage({
                           ) : (
                             "—"
                           )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>Benamingen op facturen ({supplier.itemAliases.length})</h2>
+            <p className="muted small">
+              Hoe deze leverancier artikels noemt, en met welk materiaal en welke omrekening ze
+              ingeboekt worden. Geleerd bij het inboeken van voorraad op een inkoopfactuur; boek je
+              dezelfde benaming opnieuw met een ander materiaal of een andere omrekening, dan wordt
+              die bijgewerkt.
+            </p>
+            {supplier.itemAliases.length > 0 && (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Op de factuur</th>
+                      <th>Materiaal</th>
+                      <th>Omrekening</th>
+                      <th>Laatste prijs</th>
+                      <th>Gebruikt</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supplier.itemAliases.map((a) => (
+                      <tr key={a.id}>
+                        <td>{a.label}</td>
+                        <td>
+                          <Link href={`/materials/${a.materialId}`} className="link-strong">
+                            {a.material.name}
+                          </Link>
+                        </td>
+                        <td className="nowrap">
+                          1 stuk = {a.unitsPerItem.toString().replace(".", ",")} {a.material.unit}
+                        </td>
+                        <td className="nowrap">
+                          {a.lastItemPrice ? formatEUR(a.lastItemPrice.toString()) : "—"}
+                        </td>
+                        <td className="muted small nowrap">
+                          {a.useCount}× · {formatDate(a.lastUsedAt)}
+                        </td>
+                        <td>
+                          <ActionForm
+                            action={deleteSupplierItemAliasAction}
+                            className="inline-actions"
+                            confirm={`‘${a.label}’ vergeten? Geboekte voorraad blijft staan.`}
+                          >
+                            <input type="hidden" name="aliasId" value={a.id} />
+                            <input type="hidden" name="supplierId" value={supplier.id} />
+                            <SubmitButton className="btn-link-danger" pendingLabel="…">
+                              Vergeten
+                            </SubmitButton>
+                          </ActionForm>
                         </td>
                       </tr>
                     ))}
