@@ -26,6 +26,7 @@ export default async function DashboardHome() {
     openRequests,
     purchasesToCheck,
     purchasesReady,
+    stockPending,
   ] = await Promise.all([
       prisma.order.count({ where: { status: { in: STATUS_BUCKETS.NEW } } }),
       prisma.order.count({ where: { status: { in: STATUS_BUCKETS.OPEN } } }),
@@ -50,6 +51,7 @@ export default async function DashboardHome() {
       }),
       prisma.purchaseInvoice.count({ where: { status: "RECEIVED" } }),
       prisma.purchaseInvoice.count({ where: { status: "CHECKED" } }),
+      prisma.purchaseInvoice.count({ where: { stockStatus: "PENDING" } }),
     ]);
   const purchasesOpen = purchasesToCheck + purchasesReady;
 
@@ -108,6 +110,13 @@ export default async function DashboardHome() {
             {lowCount}
           </span>
           <span className="stat-hint">Op of onder bestelpunt</span>
+        </Link>
+        <Link href="/purchases?bucket=STOCK" className="stat-card stat-card--link">
+          <span className="stat-label">Voorraad in te boeken</span>
+          <span className={`stat-value ${stockPending > 0 ? "stock-low" : ""}`}>{stockPending}</span>
+          <span className="stat-hint">
+            {stockPending === 0 ? "Alle materiaalfacturen ingeboekt" : "Materiaalfacturen zonder voorraadboeking"}
+          </span>
         </Link>
       </section>
 

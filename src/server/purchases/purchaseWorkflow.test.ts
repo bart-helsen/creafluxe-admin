@@ -5,8 +5,61 @@ vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(), NOTIFY_EMAIL: "x@example.be"
 vi.mock("@/server/materials/stock", () => ({ recordStockMovement: vi.fn() }));
 vi.mock("@/server/purchases/extract", () => ({ extractFromFile: vi.fn(), extractionJson: vi.fn() }));
 
-import { canTransition, purchaseConfirmMissing } from "./purchaseInvoices";
-import { pickReminders } from "./notifyStale";
+import { canTransition, nextStockStatus, purchaseConfirmMissing } from "./purchaseInvoices";
+import { pickReminders, pickStockReminders } from "./notifyStale";
+
+describe("nextStockStatus", () => {
+  const base = { current: "NOT_NEEDED", status: "CHECKED", category: "MATERIALS", hasMovements: false } as const;
+
+  it("a confirmed materials invoice waits for stock", () => {
+    expect(nextStockStatus(base)).toBe("PENDING");
+    expect(nextStockStatus({ ...base, status: "UPLOADED_TO_DEXXTER" })).toBe("PENDING");
+  });
+
+  it("unconfirmed invoices and other categories never wait", () => {
+    expect(nextStockStatus({ ...base, status: "RECEIVED" })).toBe("NOT_NEEDED");
+    expect(nextStockStatus({ ...base, category: "SOFTWARE" })).toBe("NOT_NEEDED");
+    expect(nextStockStatus({ ...base, current: "PENDING", category: "SHIPPING" })).toBe("NOT_NEEDED");
+    expect(nextStockStatus({ ...base, current: "PENDING", status: "RECEIVED" })).toBe("NOT_NEEDED");
+  });
+
+  it("booked stock always counts, whatever the category", () => {
+    expect(nextStockStatus({ ...base, hasMovements: true })).toBe("BOOKED");
+    expect(nextStockStatus({ ...base, category: "OTHER", hasMovements: true })).toBe("BOOKED");
+    expect(nextStockStatus({ ...base, status: "RECEIVED", hasMovements: true })).toBe("BOOKED");
+  });
+
+  it("keeps ‘Geen voorraad’ when the invoice is saved again", () => {
+    expect(nextStockStatus({ ...base, current: "SKIPPED" })).toBe("SKIPPED");
+  });
+});
+
+describe("pickStockReminders", () => {
+  const now = new Date("2026-11-29T08:00:00Z");
+  const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000);
+
+  it("only lists invoices waiting for stock for more than 7 days", () => {
+    const { stale, due } = pickStockReminders(
+      [
+        { id: "a", stockStatus: "PENDING", stockStatusChangedAt: daysAgo(8), stockRemindedAt: null },
+        { id: "b", stockStatus: "PENDING", stockStatusChangedAt: daysAgo(2), stockRemindedAt: null },
+        { id: "c", stockStatus: "SKIPPED", stockStatusChangedAt: daysAgo(30), stockRemindedAt: null },
+        { id: "d", stockStatus: "BOOKED", stockStatusChangedAt: daysAgo(30), stockRemindedAt: null },
+      ],
+      now,
+    );
+    expect(stale.map((i) => i.id)).toEqual(["a"]);
+    expect(due).toBe(true);
+  });
+
+  it("does not nag again within the reminder interval", () => {
+    const r = pickStockReminders(
+      [{ id: "a", stockStatus: "PENDING", stockStatusChangedAt: daysAgo(10), stockRemindedAt: daysAgo(1) }],
+      now,
+    );
+    expect(r).toMatchObject({ due: false });
+  });
+});
 
 describe("canTransition", () => {
   it("allows the forward flow and stepping back one step", () => {

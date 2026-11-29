@@ -1,7 +1,9 @@
 import type {
   Prisma,
+  PurchaseCategory,
   PurchaseInvoiceSource,
   PurchaseInvoiceStatus,
+  PurchaseStockStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { toDecimal } from "@/lib/money";
@@ -56,6 +58,28 @@ function statusStamps(to: PurchaseInvoiceStatus, now: Date) {
     ...(to === "UPLOADED_TO_DEXXTER" ? { uploadedToDexxterAt: now } : {}),
     ...(to === "RECEIVED" ? { checkedAt: null } : {}),
   };
+}
+
+/**
+ * Where the stock follow-up stands after a change. Stock booked on the invoice
+ * always wins; otherwise a confirmed MATERIALS invoice waits for stock, unless
+ * you already said there is nothing to book. Unconfirmed invoices and other
+ * categories never wait.
+ */
+export function nextStockStatus(params: {
+  current: PurchaseStockStatus;
+  status: PurchaseInvoiceStatus;
+  category: PurchaseCategory;
+  hasMovements: boolean;
+}): PurchaseStockStatus {
+  if (params.hasMovements) return "BOOKED";
+  if (params.status === "RECEIVED" || params.category !== "MATERIALS") return "NOT_NEEDED";
+  return params.current === "SKIPPED" ? "SKIPPED" : "PENDING";
+}
+
+/** Stock timestamps that go with entering a stock status (nothing when unchanged). */
+function stockStamps(from: PurchaseStockStatus, to: PurchaseStockStatus, now: Date) {
+  return from === to ? {} : { stockStatus: to, stockStatusChangedAt: now, stockRemindedAt: null };
 }
 
 /** "2026-03-14" → a Date for a @db.Date column (UTC midnight). */
@@ -177,11 +201,11 @@ export async function savePurchaseInvoice(params: {
   input: PurchaseSaveInput;
   confirm: boolean;
   userId?: string | null;
-}): Promise<{ status: PurchaseInvoiceStatus }> {
+}): Promise<{ status: PurchaseInvoiceStatus; stockStatus: PurchaseStockStatus }> {
   const { id, input, confirm } = params;
   const current = await prisma.purchaseInvoice.findUnique({
     where: { id },
-    select: { status: true },
+    select: { status: true, stockStatus: true, _count: { select: { stockMovements: true } } },
   });
   if (!current) throw new PurchaseError("Inkoopfactuur niet gevonden.");
   if (current.status === "UPLOADED_TO_DEXXTER") {
@@ -200,6 +224,12 @@ export async function savePurchaseInvoice(params: {
     confirm && current.status === "RECEIVED" ? "CHECKED" : current.status;
   const now = new Date();
   const dec = (v: string | null) => (v == null ? null : toDecimal(v));
+  const stockStatus = nextStockStatus({
+    current: current.stockStatus,
+    status: toStatus,
+    category: input.category,
+    hasMovements: current._count.stockMovements > 0,
+  });
 
   await prisma.$transaction(async (tx) => {
     const supplierId = await resolveSupplier(tx, input);
@@ -221,6 +251,7 @@ export async function savePurchaseInvoice(params: {
         category: input.category,
         notes: input.notes,
         ...(toStatus !== current.status ? statusStamps(toStatus, now) : {}),
+        ...stockStamps(current.stockStatus, stockStatus, now),
       },
     });
     await tx.purchaseInvoiceEvent.create({
@@ -248,7 +279,7 @@ export async function savePurchaseInvoice(params: {
     }
   });
 
-  return { status: toStatus };
+  return { status: toStatus, stockStatus };
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +294,12 @@ export async function changePurchaseStatus(params: {
 }): Promise<void> {
   const current = await prisma.purchaseInvoice.findUnique({
     where: { id: params.id },
-    select: { status: true, supplierName: true, invoiceNumber: true, invoiceDate: true, netAmount: true, grossAmount: true },
+    select: {
+      status: true,
+      category: true,
+      stockStatus: true,
+      _count: { select: { stockMovements: true } },
+    },
   });
   if (!current) throw new PurchaseError("Inkoopfactuur niet gevonden.");
   if (current.status === params.toStatus) return;
@@ -277,10 +313,18 @@ export async function changePurchaseStatus(params: {
     throw new PurchaseError("Bevestig de gegevens via het formulier.");
   }
 
+  const now = new Date();
+  const stockStatus = nextStockStatus({
+    current: current.stockStatus,
+    status: params.toStatus,
+    category: current.category,
+    hasMovements: current._count.stockMovements > 0,
+  });
+
   await prisma.$transaction([
     prisma.purchaseInvoice.update({
       where: { id: params.id },
-      data: statusStamps(params.toStatus, new Date()),
+      data: { ...statusStamps(params.toStatus, now), ...stockStamps(current.stockStatus, stockStatus, now) },
     }),
     prisma.purchaseInvoiceEvent.create({
       data: {
@@ -378,7 +422,7 @@ export async function bookPurchaseStock(params: {
 }): Promise<void> {
   const inv = await prisma.purchaseInvoice.findUnique({
     where: { id: params.purchaseInvoiceId },
-    select: { supplierId: true, supplierName: true, invoiceNumber: true },
+    select: { supplierId: true, supplierName: true, invoiceNumber: true, stockStatus: true },
   });
   if (!inv) throw new PurchaseError("Inkoopfactuur niet gevonden.");
   await recordStockMovement({
@@ -391,4 +435,48 @@ export async function bookPurchaseStock(params: {
     reason: `Inkoopfactuur ${[inv.supplierName, inv.invoiceNumber].filter(Boolean).join(" ")}`.trim(),
     createdById: params.userId,
   });
+  if (inv.stockStatus !== "BOOKED") {
+    await prisma.purchaseInvoice.update({
+      where: { id: params.purchaseInvoiceId },
+      data: stockStamps(inv.stockStatus, "BOOKED", new Date()),
+    });
+  }
+}
+
+/**
+ * "Geen voorraad": nothing on this invoice goes into stock, so stop waiting
+ * for it. `skip: false` undoes that and the invoice waits again.
+ */
+export async function setPurchaseStockSkipped(params: {
+  id: string;
+  skip: boolean;
+  userId?: string | null;
+}): Promise<void> {
+  const current = await prisma.purchaseInvoice.findUnique({
+    where: { id: params.id },
+    select: { status: true, category: true, stockStatus: true },
+  });
+  if (!current) throw new PurchaseError("Inkoopfactuur niet gevonden.");
+  if (params.skip && current.stockStatus !== "PENDING") {
+    throw new PurchaseError("Deze factuur wacht niet op voorraad.");
+  }
+  if (!params.skip && current.stockStatus !== "SKIPPED") return;
+
+  const to = params.skip
+    ? "SKIPPED"
+    : nextStockStatus({ current: "NOT_NEEDED", status: current.status, category: current.category, hasMovements: false });
+  await prisma.$transaction([
+    prisma.purchaseInvoice.update({
+      where: { id: params.id },
+      data: stockStamps(current.stockStatus, to, new Date()),
+    }),
+    prisma.purchaseInvoiceEvent.create({
+      data: {
+        purchaseInvoiceId: params.id,
+        kind: "UPDATED",
+        note: params.skip ? "Voorraad: niets in te boeken" : "Voorraad: wacht weer op inboeken",
+        userId: params.userId ?? undefined,
+      },
+    }),
+  ]);
 }

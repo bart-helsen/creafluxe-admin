@@ -45,6 +45,15 @@ export const PURCHASE_CATEGORY_LABELS: Record<PurchaseCategoryValue, string> = {
   OTHER: "Overige",
 };
 
+export type PurchaseStockStatusValue = "NOT_NEEDED" | "PENDING" | "BOOKED" | "SKIPPED";
+
+export const PURCHASE_STOCK_STATUS_LABELS: Record<PurchaseStockStatusValue, string> = {
+  NOT_NEEDED: "Geen voorraad nodig",
+  PENDING: "Voorraad in te boeken",
+  BOOKED: "Voorraad ingeboekt",
+  SKIPPED: "Geen voorraad",
+};
+
 export const PURCHASE_SOURCE_LABELS: Record<PurchaseSourceValue, string> = {
   UPLOAD: "upload",
   EMAIL: "e-mail",

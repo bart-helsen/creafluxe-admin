@@ -321,8 +321,14 @@ upload / phone photo / forwarded e-mail
   numbers or tax rules are coded. The deadline is the configurable constant
   `VAT_RETURN_DEADLINE` in `src/lib/purchase-quarter.ts` (currently day 25 of
   the month after the quarter) and is labelled *verify in Dexxter*.
-- **Stock (optional)** — on a *Materialen* invoice you can book material into
-  stock; the `StockMovement` is linked to the invoice (`purchaseInvoiceId`).
+- **Stock follow-up** — a separate track from Dexxter (`PurchaseInvoice.stockStatus`).
+  Confirming a *Materialen* invoice sets it to *Voorraad in te boeken*; booking
+  material on it (the `StockMovement` is linked via `purchaseInvoiceId`) makes it
+  *ingeboekt*, and *Geen voorraad* marks it as having nothing to book (undo with
+  *Toch inboeken*). Other categories never wait. Waiting invoices show a
+  *Voorraad* badge, their own tab on the list, a dashboard card, and a section in
+  the nudge e-mail. It never blocks the Dexxter upload. Logic: `nextStockStatus`
+  in `src/server/purchases/purchaseInvoices.ts`.
 - **Audit** — every status change (and edit) is a `PurchaseInvoiceEvent`, shown
   as a timeline on the invoice.
 - **Later** — a KBC CODA/CSV import can add its own `BankTransaction` table plus
@@ -359,7 +365,9 @@ DATABASE_URL="postgresql://postgres:...@<host>.proxy.rlwy.net:PORT/railway" \
 
 `GET/POST /api/cron/purchase-reminders` with header `X-Api-Key: <CRON_SECRET>`
 e-mails you when invoices sit in *Te controleren* or *Klaar voor Dexxter* for
-more than 7 days. It throttles itself (each invoice at most once every 3 days),
+more than 7 days, or when a materials invoice has waited more than 7 days for
+its stock to be booked. It throttles itself (each invoice at most once every 3
+days, separately for the Dexxter and the stock track),
 so a daily call is right. Railway runs cron as a service that starts on a
 schedule and exits:
 
