@@ -3,7 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 import { notifyStalePurchases } from "@/server/purchases/notifyStale";
 
 // GET/POST /api/cron/purchase-reminders — nudges you by e-mail when purchase
-// invoices sit in "Te controleren" or "Klaar voor Dexxter" for more than 7 days.
+// invoices sit in "Te controleren" or "Klaar voor Dexxter" for more than 7 days,
+// or materials invoices still wait for their stock to be booked after 7 days.
 // Call it from a scheduler (Railway cron service, see README) once a day; it
 // throttles itself, so calling it more often never sends more mail.
 //

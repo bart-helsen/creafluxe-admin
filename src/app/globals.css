@@ -1585,6 +1585,19 @@ button.tab {
   background: #ecfdf3;
   color: #067647;
 }
+.status-pill--stock-pending {
+  background: #fef7c3;
+  color: #854a0e;
+}
+.status-pill--stock-booked {
+  background: #ecfdf3;
+  color: #067647;
+}
+.status-pill--stock-skipped,
+.status-pill--stock-not_needed {
+  background: var(--surface-alt);
+  color: var(--muted);
+}
 
 .flag-badge {
   display: inline-block;

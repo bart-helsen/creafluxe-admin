@@ -6,6 +6,7 @@ import { todayInBrussels } from "@/lib/purchase-checks";
 import {
   PURCHASE_SOURCE_LABELS,
   PURCHASE_STATUS_LABELS,
+  PURCHASE_STOCK_STATUS_LABELS,
   purchaseTitle,
 } from "@/lib/purchases";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
@@ -15,6 +16,7 @@ import {
   changePurchaseStatusAction,
   deletePurchaseInvoiceAction,
   markUploadedAction,
+  setPurchaseStockSkippedAction,
 } from "@/lib/purchase-actions";
 import { readExtraction } from "@/server/purchases/extract";
 import { isoDate } from "@/server/purchases/purchaseInvoices";
@@ -32,10 +34,10 @@ export default async function PurchaseInvoicePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ confirmed?: string }>;
+  searchParams: Promise<{ confirmed?: string; stock?: string }>;
 }) {
   const { id } = await params;
-  const { confirmed } = await searchParams;
+  const { confirmed, stock } = await searchParams;
 
   const invoice = await prisma.purchaseInvoice.findUnique({
     where: { id },
@@ -149,6 +151,14 @@ export default async function PurchaseInvoicePage({
       {confirmed && (
         <p className="form-success" role="status">
           Vorige factuur bevestigd ✓ — nog {waitingCount} te controleren.
+          {stock && (
+            <>
+              {" "}
+              <Link href={`/purchases/${stock}`} className="link-strong">
+                Voorraad van die factuur inboeken →
+              </Link>
+            </>
+          )}
         </p>
       )}
 
@@ -269,9 +279,27 @@ export default async function PurchaseInvoicePage({
             </ol>
           </section>
 
-          {(invoice.category === "MATERIALS" || invoice.stockMovements.length > 0) && materials.length > 0 && (
+          {(invoice.category === "MATERIALS" ||
+            invoice.stockMovements.length > 0 ||
+            invoice.stockStatus !== "NOT_NEEDED") && (
             <section className="panel">
-              <h2>Voorraad (optioneel)</h2>
+              <h2>
+                Voorraad{" "}
+                {invoice.stockStatus !== "NOT_NEEDED" && (
+                  <span className={`status-pill status-pill--stock-${invoice.stockStatus.toLowerCase()}`}>
+                    {PURCHASE_STOCK_STATUS_LABELS[invoice.stockStatus]}
+                  </span>
+                )}
+              </h2>
+              {invoice.stockStatus === "PENDING" && (
+                <p className="muted small">
+                  Boek het materiaal van deze factuur in. Gaat er niets op voorraad (gereedschap, een
+                  eenmalige aankoop…)? Klik dan ‘Geen voorraad’.
+                </p>
+              )}
+              {invoice.status === "RECEIVED" && invoice.category === "MATERIALS" && (
+                <p className="muted small">Na bevestigen wacht deze factuur op het inboeken van de voorraad.</p>
+              )}
               {invoice.stockMovements.length > 0 ? (
                 <ul className="plain-list small">
                   {invoice.stockMovements.map((m) => (
@@ -284,31 +312,59 @@ export default async function PurchaseInvoicePage({
                     </li>
                   ))}
                 </ul>
-              ) : (
+              ) : invoice.stockStatus === "SKIPPED" ? null : (
                 <p className="muted small">
                   Materiaal gekocht op deze factuur? Boek het hier in; het wordt aan de factuur gekoppeld.
                 </p>
               )}
-              <ActionForm action={bookPurchaseStockAction} className="stack-form" resetOnSuccess>
-                <input type="hidden" name="id" value={invoice.id} />
-                <select name="materialId" defaultValue="" required>
-                  <option value="" disabled>
-                    Kies materiaal…
-                  </option>
-                  {materials.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.sku})
+              {materials.length === 0 ? (
+                <p className="muted small">
+                  Nog geen materialen.{" "}
+                  <Link href="/materials/new" className="link-strong">
+                    Materiaal toevoegen →
+                  </Link>
+                </p>
+              ) : invoice.stockStatus === "SKIPPED" ? null : (
+                <ActionForm action={bookPurchaseStockAction} className="stack-form" resetOnSuccess>
+                  <input type="hidden" name="id" value={invoice.id} />
+                  <select name="materialId" defaultValue="" required>
+                    <option value="" disabled>
+                      Kies materiaal…
                     </option>
-                  ))}
-                </select>
-                <div className="calc-row">
-                  <input name="quantity" inputMode="decimal" placeholder="Aantal" required />
-                  <input name="unitCost" inputMode="decimal" placeholder="Prijs/eenheid excl. btw" />
-                </div>
-                <SubmitButton className="btn-ghost btn-ghost--dark" pendingLabel="Inboeken…">
-                  Inboeken
-                </SubmitButton>
-              </ActionForm>
+                    {materials.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.sku})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="calc-row">
+                    <input name="quantity" inputMode="decimal" placeholder="Aantal" required />
+                    <input name="unitCost" inputMode="decimal" placeholder="Prijs/eenheid excl. btw" />
+                  </div>
+                  <SubmitButton className="btn-ghost btn-ghost--dark" pendingLabel="Inboeken…">
+                    Inboeken
+                  </SubmitButton>
+                </ActionForm>
+              )}
+              {invoice.stockStatus === "PENDING" && (
+                <ActionForm action={setPurchaseStockSkippedAction} className="inline-actions">
+                  <input type="hidden" name="id" value={invoice.id} />
+                  <input type="hidden" name="skip" value="1" />
+                  <SubmitButton className="btn-link" pendingLabel="…">
+                    Geen voorraad
+                  </SubmitButton>
+                </ActionForm>
+              )}
+              {invoice.stockStatus === "SKIPPED" && (
+                <ActionForm action={setPurchaseStockSkippedAction} className="inline-actions">
+                  <input type="hidden" name="id" value={invoice.id} />
+                  <input type="hidden" name="skip" value="0" />
+                  <span className="muted small">Niets in te boeken op deze factuur.</span>
+                  <SubmitButton className="btn-link" pendingLabel="…">
+                    Toch inboeken
+                  </SubmitButton>
+                </ActionForm>
+              )}
             </section>
           )}
         </div>

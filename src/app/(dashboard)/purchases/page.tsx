@@ -7,6 +7,7 @@ import {
   PURCHASE_BUCKETS,
   PURCHASE_BUCKET_LABELS,
   PURCHASE_STATUS_LABELS,
+  PURCHASE_STOCK_STATUS_LABELS,
   VAT_TREATMENT_LABELS,
   countryLabel,
   purchaseTitle,
@@ -18,32 +19,42 @@ import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import { fetchPurchaseMailboxAction } from "@/lib/purchase-actions";
 
 // Inkoopfacturen: every supplier invoice from capture to Dexxter. The default
-// tab is "Nog niet in Dexxter" — what still needs your attention.
+// tab is "Nog niet in Dexxter" — what still needs your attention. The extra
+// "Voorraad in te boeken" tab is the stock track: confirmed materials invoices
+// whose material isn't booked into stock yet, whatever their Dexxter status.
 
 const BUCKETS = Object.keys(PURCHASE_BUCKETS) as PurchaseBucket[];
+const STOCK_TAB = "STOCK";
+type Tab = PurchaseBucket | typeof STOCK_TAB;
 
 export default async function PurchasesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ bucket?: string; q?: string; confirmed?: string }>;
+  searchParams: Promise<{ bucket?: string; q?: string; confirmed?: string; stock?: string }>;
 }) {
-  const { bucket: bucketParam, q, confirmed } = await searchParams;
-  const bucket: PurchaseBucket = BUCKETS.includes(bucketParam as PurchaseBucket)
-    ? (bucketParam as PurchaseBucket)
-    : "OPEN";
+  const { bucket: bucketParam, q, confirmed, stock } = await searchParams;
+  const bucket: Tab =
+    bucketParam === STOCK_TAB
+      ? STOCK_TAB
+      : BUCKETS.includes(bucketParam as PurchaseBucket)
+        ? (bucketParam as PurchaseBucket)
+        : "OPEN";
   const search = (q ?? "").trim();
   const statuses = (b: PurchaseBucket) => PURCHASE_BUCKETS[b] as PurchaseInvoiceStatus[];
+  const tabWhere = (t: Tab) =>
+    t === STOCK_TAB ? { stockStatus: "PENDING" as const } : { status: { in: statuses(t) } };
 
-  const [counts, invoices, numbered] = await Promise.all([
+  const [counts, stockCount, invoices, numbered] = await Promise.all([
     Promise.all(
       BUCKETS.map(async (b) => [
         b,
         await prisma.purchaseInvoice.count({ where: { status: { in: statuses(b) } } }),
       ]),
     ).then((e) => Object.fromEntries(e) as Record<PurchaseBucket, number>),
+    prisma.purchaseInvoice.count({ where: tabWhere(STOCK_TAB) }),
     prisma.purchaseInvoice.findMany({
       where: {
-        status: { in: statuses(bucket) },
+        ...tabWhere(bucket),
         ...(search
           ? {
               OR: [
@@ -59,7 +70,9 @@ export default async function PurchasesPage({
       orderBy:
         bucket === "UPLOADED" || bucket === "ALL"
           ? [{ invoiceDate: { sort: "desc", nulls: "first" } }, { receivedAt: "desc" }]
-          : { receivedAt: "asc" },
+          : bucket === STOCK_TAB
+            ? { stockStatusChangedAt: "asc" }
+            : { receivedAt: "asc" },
       take: 200,
     }),
     prisma.purchaseInvoice.findMany({
@@ -98,6 +111,13 @@ export default async function PurchasesPage({
       {confirmed && (
         <p className="form-success" role="status">
           Bevestigd ✓ — niets meer te controleren.{" "}
+          {stock && (
+            <>
+              <Link href={`/purchases/${stock}`} className="link-strong">
+                Voorraad van die factuur inboeken →
+              </Link>{" "}
+            </>
+          )}
           {readyCount > 0 && (
             <Link href="/purchases/pack" className="link-strong">
               Naar het Dexxter-pakket →
@@ -131,6 +151,13 @@ export default async function PurchasesPage({
             <span className="tab-count">{counts[b]}</span>
           </Link>
         ))}
+        <Link
+          href={`/purchases?bucket=${STOCK_TAB}${search ? `&q=${encodeURIComponent(search)}` : ""}`}
+          className={`tab ${bucket === STOCK_TAB ? "tab--active" : ""}`}
+        >
+          {PURCHASE_STOCK_STATUS_LABELS.PENDING}
+          <span className="tab-count">{stockCount}</span>
+        </Link>
         <form className="tab-search" action="/purchases">
           <input type="hidden" name="bucket" value={bucket} />
           <input
@@ -147,7 +174,9 @@ export default async function PurchasesPage({
           <p className="muted">
             {bucket === "OPEN"
               ? "Alles staat in Dexxter. 🎉 Nieuwe factuur? Upload ze meteen via ‘+ Factuur toevoegen’."
-              : "Geen inkoopfacturen in deze categorie."}
+              : bucket === STOCK_TAB
+                ? "Geen materiaalfacturen die nog op voorraad wachten. 🎉"
+                : "Geen inkoopfacturen in deze categorie."}
           </p>
         </div>
       ) : (
@@ -188,6 +217,14 @@ export default async function PurchasesPage({
                         {flags.length > 0 && (
                           <span className="flag-badge" title={flags.map((f) => f.message).join("\n")}>
                             ⚠ {flags.length}
+                          </span>
+                        )}
+                        {p.stockStatus === "PENDING" && (
+                          <span
+                            className="flag-badge"
+                            title="Materiaal van deze factuur nog niet in de voorraad ingeboekt"
+                          >
+                            Voorraad
                           </span>
                         )}
                       </div>

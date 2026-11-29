@@ -1046,6 +1046,13 @@ model PurchaseInvoice {
   uploadedToDexxterAt DateTime?
   lastRemindedAt      DateTime?
 
+  // Stock follow-up, a separate track from Dexxter: a confirmed MATERIALS
+  // invoice waits (PENDING) until its material is booked into stock or you say
+  // there is nothing to book (SKIPPED). Never blocks the Dexxter upload.
+  stockStatus          PurchaseStockStatus @default(NOT_NEEDED)
+  stockStatusChangedAt DateTime            @default(now()) // drives the stock reminder
+  stockRemindedAt      DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1053,6 +1060,7 @@ model PurchaseInvoice {
   stockMovements StockMovement[] // material bought on this invoice (optional)
 
   @@index([status])
+  @@index([stockStatus])
   @@index([invoiceDate])
   @@index([supplierId])
   @@index([sourceRef])
@@ -1062,6 +1070,13 @@ enum PurchaseInvoiceStatus {
   RECEIVED // in, not yet confirmed
   CHECKED // you confirmed the data — ready for Dexxter
   UPLOADED_TO_DEXXTER // booked in Dexxter
+}
+
+enum PurchaseStockStatus {
+  NOT_NEEDED // not a materials invoice, or not confirmed yet
+  PENDING // confirmed materials invoice, stock not booked yet
+  BOOKED // material from this invoice is in stock
+  SKIPPED // you said there is nothing to book (tools, one-offs, ...)
 }
 
 enum PurchaseInvoiceSource {

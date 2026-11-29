@@ -16,6 +16,7 @@ import {
   markUploadedToDexxter,
   receivePurchaseInvoice,
   savePurchaseInvoice,
+  setPurchaseStockSkipped,
 } from "@/server/purchases/purchaseInvoices";
 import { describeRun, mailboxConfig, pollPurchaseMailbox } from "@/server/purchases/mailbox";
 import type { ActionState } from "@/components/ActionForm";
@@ -139,8 +140,9 @@ export async function savePurchaseInvoiceAction(
   }
 
   let status: PurchaseInvoiceStatus;
+  let stockStatus: string;
   try {
-    ({ status } = await savePurchaseInvoice({
+    ({ status, stockStatus } = await savePurchaseInvoice({
       id,
       input: parsed.data,
       confirm: intent === "confirm",
@@ -158,7 +160,11 @@ export async function savePurchaseInvoiceAction(
       orderBy: { receivedAt: "asc" },
       select: { id: true },
     });
-    redirect(next ? `/purchases/${next.id}?confirmed=1` : "/purchases?bucket=CHECKED&confirmed=1");
+    // A materials invoice now waits for stock: carry a link to it along.
+    const stock = stockStatus === "PENDING" ? `&stock=${encodeURIComponent(id)}` : "";
+    redirect(
+      next ? `/purchases/${next.id}?confirmed=1${stock}` : `/purchases?bucket=CHECKED&confirmed=1${stock}`,
+    );
   }
   return { success: status === "CHECKED" ? "Wijzigingen opgeslagen." : "Opgeslagen — nog niet bevestigd." };
 }
@@ -241,10 +247,28 @@ export async function bookPurchaseStockAction(
   } catch (err) {
     return fail(err, "Kon de voorraad niet inboeken.");
   }
-  revalidatePath(`/purchases/${id}`);
+  revalidatePurchases(id);
   revalidatePath(`/materials/${materialId}`);
   revalidatePath("/materials");
   return { success: "Ingeboekt in de voorraad." };
+}
+
+/** "Geen voorraad" (skip=1) or undo it (skip=0). */
+export async function setPurchaseStockSkippedAction(
+  _prev: ActionState | undefined,
+  formData: FormData,
+): Promise<ActionState> {
+  const uid = await userId();
+  if (!uid) return NOT_SIGNED_IN;
+  const id = str(formData, "id");
+  const skip = str(formData, "skip") === "1";
+  try {
+    await setPurchaseStockSkipped({ id, skip, userId: uid });
+  } catch (err) {
+    return fail(err, "Kon de voorraadstatus niet wijzigen.");
+  }
+  revalidatePurchases(id);
+  return { success: skip ? "Genoteerd: niets in te boeken." : "Wacht weer op inboeken." };
 }
 
 /** "Mailbox nu ophalen": read the purchase-invoice mailbox right away. */
