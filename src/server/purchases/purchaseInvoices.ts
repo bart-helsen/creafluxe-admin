@@ -426,6 +426,8 @@ export async function bookPurchaseStock(params: {
   unitsPerItem: string;
   itemPrice: string | null;
   label?: string | null;
+  /** The sheet size the conversion came from, e.g. "600 × 400 mm" (for the history). */
+  sizeNote?: string | null;
   userId?: string | null;
 }): Promise<{ quantity: string; unitCost: string | null; remembered: boolean }> {
   const inv = await prisma.purchaseInvoice.findUnique({
@@ -437,6 +439,7 @@ export async function bookPurchaseStock(params: {
   if (toDecimal(quantity).lte(0)) throw new PurchaseError("Het aantal is te klein.");
   const label = params.label?.trim() || null;
   const source = [inv.supplierName, inv.invoiceNumber].filter(Boolean).join(" ");
+  const what = [label, params.sizeNote ? `(${params.sizeNote})` : null].filter(Boolean).join(" ");
   await recordStockMovement({
     materialId: params.materialId,
     type: "PURCHASE",
@@ -444,7 +447,7 @@ export async function bookPurchaseStock(params: {
     unitCost,
     supplierId: inv.supplierId,
     purchaseInvoiceId: params.purchaseInvoiceId,
-    reason: `Inkoopfactuur ${source}${label ? ` — ${label}` : ""}`.trim(),
+    reason: `Inkoopfactuur ${source}${what ? ` — ${what}` : ""}`.trim(),
     createdById: params.userId,
   });
   const remembered = !!(label && inv.supplierId);

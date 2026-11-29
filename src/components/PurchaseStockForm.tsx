@@ -4,6 +4,7 @@ import { useActionState, useEffect, useMemo, useState } from "react";
 import type { ActionState } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/ActionForm";
 import { bookPurchaseStockAction } from "@/lib/purchase-actions";
+import { formatSheetSize, isAreaUnit, parseSheetSizes } from "@/lib/sheet-size";
 import { matchAlias, parseQuantity, type AliasOption } from "@/lib/stock-aliases";
 
 // Book one invoice line into stock. Type (or pick) the item as the supplier
@@ -11,6 +12,11 @@ import { matchAlias, parseQuantity, type AliasOption } from "@/lib/stock-aliases
 // conversion to the material's unit and the last price. Whatever you book with
 // a name is remembered for next time (on the server), so repeat orders become
 // "pick, type the quantity, book".
+//
+// For materials tracked in m², a sheet size in the article name (stock sheets)
+// or in the "Afmeting" field (custom cuts, pasted from the description) sets the
+// m² per sheet. A size typed in "Afmeting" wins over the remembered conversion,
+// because a custom cut differs from order to order.
 
 export interface StockMaterialOption {
   id: string;
@@ -19,8 +25,12 @@ export interface StockMaterialOption {
   unit: string;
 }
 
+/** Where the conversion currently comes from; a manual edit is never overwritten. */
+type FactorSource = "default" | "alias" | "size" | "manual";
+
 const fmt = (n: number, digits = 3) =>
   n.toLocaleString("nl-BE", { maximumFractionDigits: digits });
+const comma = (s: string) => s.replace(".", ",");
 
 export default function PurchaseStockForm({
   invoiceId,
@@ -39,9 +49,12 @@ export default function PurchaseStockForm({
     undefined,
   );
   const [label, setLabel] = useState("");
+  const [sizeText, setSizeText] = useState("");
   const [materialId, setMaterialId] = useState("");
   const [quantity, setQuantity] = useState("");
   const [factor, setFactor] = useState("1");
+  const [factorSource, setFactorSource] = useState<FactorSource>("default");
+  const [sizeIndex, setSizeIndex] = useState(0);
   const [price, setPrice] = useState("");
   const [matchedId, setMatchedId] = useState<string | null>(null);
 
@@ -49,9 +62,12 @@ export default function PurchaseStockForm({
   useEffect(() => {
     if (!state?.success) return;
     setLabel("");
+    setSizeText("");
     setMaterialId("");
     setQuantity("");
     setFactor("1");
+    setFactorSource("default");
+    setSizeIndex(0);
     setPrice("");
     setMatchedId(null);
   }, [state]);
@@ -68,19 +84,54 @@ export default function PurchaseStockForm({
     [aliases, materialById],
   );
 
+  // Sheet sizes: from "Afmeting" when filled in, else from the article name.
+  const isArea = isAreaUnit(material?.unit);
+  const sizeFromField = sizeText.trim() !== "";
+  const sizes = useMemo(
+    () => (isArea ? parseSheetSizes(sizeFromField ? sizeText : label) : []),
+    [isArea, sizeFromField, sizeText, label],
+  );
+  const chosen = sizes.length ? sizes[Math.min(sizeIndex, sizes.length - 1)] : undefined;
+
+  // Apply the size as m² per sheet, unless you typed a conversion yourself or a
+  // remembered one applies (a size in "Afmeting" still beats a remembered one).
+  useEffect(() => {
+    if (!chosen || factorSource === "manual") return;
+    if (factorSource === "alias" && !sizeFromField) return;
+    setFactor(comma(chosen.areaM2));
+    setFactorSource("size");
+  }, [chosen, factorSource, sizeFromField]);
+
   function apply(alias: AliasOption, alsoLabel: boolean) {
     if (alsoLabel) setLabel(alias.label);
     setMaterialId(alias.materialId);
-    setFactor(alias.unitsPerItem.replace(".", ","));
-    if (alias.lastItemPrice) setPrice(alias.lastItemPrice.replace(".", ","));
+    setFactor(comma(alias.unitsPerItem));
+    setFactorSource("alias");
+    setSizeIndex(0);
+    if (alias.lastItemPrice) setPrice(comma(alias.lastItemPrice));
     setMatchedId(alias.id);
   }
 
   function onLabel(value: string) {
     setLabel(value);
+    setSizeIndex(0);
     const hit = matchAlias(value, aliases);
     if (hit && materialById.has(hit.materialId)) apply(hit, false);
-    else setMatchedId(null);
+    else {
+      setMatchedId(null);
+      if (factorSource === "alias") setFactorSource("default");
+    }
+  }
+
+  function onMaterial(id: string) {
+    setMaterialId(id);
+    setMatchedId(null);
+    // A conversion that came from a remembered name or a sheet size belongs to
+    // the previous material; start again from 1 (a size re-applies if it fits).
+    if (factorSource === "alias" || factorSource === "size") {
+      setFactor("1");
+      setFactorSource("default");
+    }
   }
 
   // Live preview of what goes into stock.
@@ -93,11 +144,19 @@ export default function PurchaseStockForm({
           p ? ` · € ${fmt(Number(p) / Number(f), 4)}/${material.unit}` : ""
         }`
       : null;
+  // An m² material booked at "1 per item" without a recognised size is almost
+  // always a sheet counted as 1 m² by mistake.
+  const missingSize = isArea && !chosen && factorSource !== "manual" && factorSource !== "alias" && f === "1";
   const listId = `stock-aliases-${invoiceId}`;
 
   return (
     <form action={formAction} className="stack-form">
       <input type="hidden" name="id" value={invoiceId} />
+      <input
+        type="hidden"
+        name="sizeNote"
+        value={chosen && factorSource === "size" ? formatSheetSize(chosen) : ""}
+      />
 
       {quickPicks.length > 0 && (
         <div className="stock-picks">
@@ -142,15 +201,7 @@ export default function PurchaseStockForm({
         <p className="muted small">Kies eerst een leverancier op de factuur om benamingen te onthouden.</p>
       ) : null}
 
-      <select
-        name="materialId"
-        value={materialId}
-        onChange={(e) => {
-          setMaterialId(e.target.value);
-          setMatchedId(null);
-        }}
-        required
-      >
+      <select name="materialId" value={materialId} onChange={(e) => onMaterial(e.target.value)} required>
         <option value="" disabled>
           Kies materiaal…
         </option>
@@ -160,6 +211,66 @@ export default function PurchaseStockForm({
           </option>
         ))}
       </select>
+
+      {isArea && (
+        <label className="field">
+          Afmeting per stuk (bij maatwerk)
+          <input
+            value={sizeText}
+            onChange={(e) => {
+              setSizeText(e.target.value);
+              setSizeIndex(0);
+            }}
+            placeholder="bv. 600 x 400 mm — plak gerust de omschrijving"
+            autoComplete="off"
+          />
+        </label>
+      )}
+      {isArea && sizes.length > 1 && (
+        <div className="stock-picks">
+          <span className="muted small">Formaten gevonden:</span>
+          {sizes.map((s, i) => (
+            <button
+              key={`${s.widthMm}x${s.heightMm}`}
+              type="button"
+              className={`stock-pick ${s === chosen ? "stock-pick--active" : ""}`}
+              onClick={() => {
+                setSizeIndex(i);
+                if (factorSource === "manual" || factorSource === "alias") setFactorSource("default");
+              }}
+            >
+              {formatSheetSize(s)}
+            </button>
+          ))}
+        </div>
+      )}
+      {isArea && chosen && (
+        <p className="small stock-hint">
+          Formaat {formatSheetSize(chosen)}
+          {chosen.unitGuessed ? " (eenheid aangenomen)" : ""} = {comma(chosen.areaM2)} m² per stuk
+          {factorSource !== "size" && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => {
+                  setFactor(comma(chosen.areaM2));
+                  setFactorSource("size");
+                }}
+              >
+                Gebruiken
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      {missingSize && (
+        <p className="small stock-warn">
+          Geen formaat gevonden. Vul de afmeting in, of het aantal m² per stuk — anders telt één
+          plaat als 1 m².
+        </p>
+      )}
 
       <div className="stock-line">
         <label className="field">
@@ -178,7 +289,10 @@ export default function PurchaseStockForm({
             name="unitsPerItem"
             inputMode="decimal"
             value={factor}
-            onChange={(e) => setFactor(e.target.value)}
+            onChange={(e) => {
+              setFactor(e.target.value);
+              setFactorSource("manual");
+            }}
             title="Hoeveel van de materiaaleenheid één stuk op de factuur is, bv. 1 plaat = 2,977 m² of 1 doos = 50 stuk"
           />
         </label>

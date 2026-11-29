@@ -1641,6 +1641,23 @@ button.tab {
   margin: 0;
   color: #067647;
 }
+.stock-warn {
+  margin: 0;
+  color: #854a0e;
+}
+.sheet-calc {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 8px 12px 12px;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.sheet-calc legend {
+  padding: 0 4px;
+  color: var(--muted);
+}
 
 .flag-badge {
   display: inline-block;
