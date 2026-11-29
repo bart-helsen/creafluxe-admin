@@ -11,8 +11,8 @@ import {
 } from "@/lib/purchases";
 import ActionForm, { SubmitButton } from "@/components/ActionForm";
 import PurchaseReviewForm, { type ReviewValues } from "@/components/PurchaseReviewForm";
+import PurchaseStockForm from "@/components/PurchaseStockForm";
 import {
-  bookPurchaseStockAction,
   changePurchaseStatusAction,
   deletePurchaseInvoiceAction,
   markUploadedAction,
@@ -20,6 +20,7 @@ import {
 } from "@/lib/purchase-actions";
 import { readExtraction } from "@/server/purchases/extract";
 import { isoDate } from "@/server/purchases/purchaseInvoices";
+import { supplierAliasOptions } from "@/server/purchases/stockAliases";
 
 // Review one purchase invoice: the file on one side, the fields on the other.
 // Confirming moves it to "Klaar voor Dexxter" and jumps to the next one, so a
@@ -48,7 +49,7 @@ export default async function PurchaseInvoicePage({
   });
   if (!invoice) notFound();
 
-  const [suppliers, others, materials, nextToReview, waitingCount] = await Promise.all([
+  const [suppliers, others, materials, nextToReview, waitingCount, aliases] = await Promise.all([
     prisma.supplier.findMany({
       where: { active: true },
       select: {
@@ -77,6 +78,7 @@ export default async function PurchaseInvoicePage({
       select: { id: true },
     }),
     prisma.purchaseInvoice.count({ where: { status: "RECEIVED" } }),
+    invoice.supplierId ? supplierAliasOptions(invoice.supplierId) : Promise.resolve([]),
   ]);
 
   // Initial form values: what you saved, else what the PDF suggested, else the
@@ -309,6 +311,9 @@ export default async function PurchaseInvoicePage({
                         {m.material.name}
                       </Link>
                       {m.unitCost ? ` à ${m.unitCost.toString().replace(".", ",")}` : ""}
+                      {m.reason?.includes(" — ") && (
+                        <span className="muted"> · {m.reason.split(" — ").slice(1).join(" — ")}</span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -325,26 +330,12 @@ export default async function PurchaseInvoicePage({
                   </Link>
                 </p>
               ) : invoice.stockStatus === "SKIPPED" ? null : (
-                <ActionForm action={bookPurchaseStockAction} className="stack-form" resetOnSuccess>
-                  <input type="hidden" name="id" value={invoice.id} />
-                  <select name="materialId" defaultValue="" required>
-                    <option value="" disabled>
-                      Kies materiaal…
-                    </option>
-                    {materials.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.sku})
-                      </option>
-                    ))}
-                  </select>
-                  <div className="calc-row">
-                    <input name="quantity" inputMode="decimal" placeholder="Aantal" required />
-                    <input name="unitCost" inputMode="decimal" placeholder="Prijs/eenheid excl. btw" />
-                  </div>
-                  <SubmitButton className="btn-ghost btn-ghost--dark" pendingLabel="Inboeken…">
-                    Inboeken
-                  </SubmitButton>
-                </ActionForm>
+                <PurchaseStockForm
+                  invoiceId={invoice.id}
+                  supplierName={invoice.supplierId ? (invoice.supplierName ?? "deze leverancier") : null}
+                  materials={materials}
+                  aliases={aliases}
+                />
               )}
               {invoice.stockStatus === "PENDING" && (
                 <ActionForm action={setPurchaseStockSkippedAction} className="inline-actions">

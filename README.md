@@ -329,6 +329,16 @@ upload / phone photo / forwarded e-mail
   *Voorraad* badge, their own tab on the list, a dashboard card, and a section in
   the nudge e-mail. It never blocks the Dexxter upload. Logic: `nextStockStatus`
   in `src/server/purchases/purchaseInvoices.ts`.
+- **Supplier item names** — booking stock on an invoice takes the article as the
+  supplier wrote it, the quantity on the invoice, a conversion to the material's
+  unit (*1 plaat = 2,977 m²*, *1 doos = 50 stuk*; default 1) and the price per
+  item. Stock gets quantity × conversion at price ÷ conversion. The name is
+  remembered per supplier (`SupplierItemAlias`, matched case/spacing/punctuation
+  insensitive), so next time it fills in the material, conversion and last price
+  — several suppliers' names can point to one material. Recent items show as
+  one-click picks; the supplier page lists them (*Vergeten* removes one), the
+  material page shows which names map to it. Code: `src/lib/stock-aliases.ts`,
+  `src/server/purchases/stockAliases.ts`, `src/components/PurchaseStockForm.tsx`.
 - **Audit** — every status change (and edit) is a `PurchaseInvoiceEvent`, shown
   as a timeline on the invoice.
 - **Later** — a KBC CODA/CSV import can add its own `BankTransaction` table plus

@@ -12,6 +12,7 @@ import { buildPurchaseKey, putObject, isR2Configured } from "@/lib/r2";
 import type { PurchaseSaveInput } from "@/lib/validation";
 import { recordStockMovement } from "@/server/materials/stock";
 import { extractFromFile, extractionJson } from "@/server/purchases/extract";
+import { bookingAmounts, rememberSupplierItemAlias } from "@/server/purchases/stockAliases";
 
 // The purchase-invoice workflow: receive (upload / e-mail), review & confirm,
 // mark as uploaded to Dexxter. Every status change is written as a
@@ -412,35 +413,57 @@ export async function findDuplicateIds(params: {
     .map((c) => c.id);
 }
 
-/** Book material bought on this invoice into stock (optional link). */
+/**
+ * Book material bought on this invoice into stock. One invoice line: how many
+ * items the invoice says, how many material units one item is (default 1), and
+ * the price per item. With the supplier's wording (`label`) the mapping is
+ * remembered, so the same item from this supplier fills itself in next time.
+ */
 export async function bookPurchaseStock(params: {
   purchaseInvoiceId: string;
   materialId: string;
-  quantity: string;
-  unitCost: string | null;
+  invoiceQuantity: string;
+  unitsPerItem: string;
+  itemPrice: string | null;
+  label?: string | null;
   userId?: string | null;
-}): Promise<void> {
+}): Promise<{ quantity: string; unitCost: string | null; remembered: boolean }> {
   const inv = await prisma.purchaseInvoice.findUnique({
     where: { id: params.purchaseInvoiceId },
     select: { supplierId: true, supplierName: true, invoiceNumber: true, stockStatus: true },
   });
   if (!inv) throw new PurchaseError("Inkoopfactuur niet gevonden.");
+  const { quantity, unitCost } = bookingAmounts(params);
+  if (toDecimal(quantity).lte(0)) throw new PurchaseError("Het aantal is te klein.");
+  const label = params.label?.trim() || null;
+  const source = [inv.supplierName, inv.invoiceNumber].filter(Boolean).join(" ");
   await recordStockMovement({
     materialId: params.materialId,
     type: "PURCHASE",
-    quantity: params.quantity,
-    unitCost: params.unitCost,
+    quantity,
+    unitCost,
     supplierId: inv.supplierId,
     purchaseInvoiceId: params.purchaseInvoiceId,
-    reason: `Inkoopfactuur ${[inv.supplierName, inv.invoiceNumber].filter(Boolean).join(" ")}`.trim(),
+    reason: `Inkoopfactuur ${source}${label ? ` — ${label}` : ""}`.trim(),
     createdById: params.userId,
   });
+  const remembered = !!(label && inv.supplierId);
+  if (remembered) {
+    await rememberSupplierItemAlias({
+      supplierId: inv.supplierId!,
+      materialId: params.materialId,
+      label,
+      unitsPerItem: params.unitsPerItem,
+      itemPrice: params.itemPrice,
+    });
+  }
   if (inv.stockStatus !== "BOOKED") {
     await prisma.purchaseInvoice.update({
       where: { id: params.purchaseInvoiceId },
       data: stockStamps(inv.stockStatus, "BOOKED", new Date()),
     });
   }
+  return { quantity, unitCost, remembered };
 }
 
 /**

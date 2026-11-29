@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import type { PurchaseInvoiceStatus } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { parseAmount } from "@/lib/purchases";
+import { parseQuantity } from "@/lib/stock-aliases";
+import { deleteSupplierItemAlias } from "@/server/purchases/stockAliases";
 import { purchaseSaveSchema } from "@/lib/validation";
 import { MAX_PURCHASE_BYTES, isR2Configured, resolvePurchaseMime } from "@/lib/r2";
 import {
@@ -235,22 +236,56 @@ export async function bookPurchaseStockAction(
   if (!uid) return NOT_SIGNED_IN;
   const id = str(formData, "id");
   const materialId = str(formData, "materialId");
-  const quantity = parseAmount(str(formData, "quantity"));
-  const unitCostRaw = str(formData, "unitCost");
-  const unitCost = unitCostRaw ? parseAmount(unitCostRaw) : null;
+  const label = str(formData, "label") || null;
+  const invoiceQuantity = parseQuantity(str(formData, "invoiceQuantity"), 3);
+  const factorRaw = str(formData, "unitsPerItem");
+  const unitsPerItem = factorRaw ? parseQuantity(factorRaw, 4) : "1";
+  const priceRaw = str(formData, "itemPrice");
+  const itemPrice = priceRaw ? parseQuantity(priceRaw.replace(/^€\s*/, ""), 4) : null;
   if (!materialId) return { error: "Kies een materiaal." };
-  if (!quantity || quantity.startsWith("-") || quantity === "0.00") return { error: "Geef een aantal op." };
-  if (unitCostRaw && unitCost == null) return { error: "Ongeldige prijs per eenheid." };
+  if (!invoiceQuantity) return { error: "Geef het aantal op de factuur op." };
+  if (!unitsPerItem) return { error: "Ongeldige omrekening (eenheden per stuk op de factuur)." };
+  if (priceRaw && itemPrice == null) return { error: "Ongeldige prijs per stuk." };
 
+  let booked: Awaited<ReturnType<typeof bookPurchaseStock>>;
   try {
-    await bookPurchaseStock({ purchaseInvoiceId: id, materialId, quantity, unitCost, userId: uid });
+    booked = await bookPurchaseStock({
+      purchaseInvoiceId: id,
+      materialId,
+      invoiceQuantity,
+      unitsPerItem,
+      itemPrice,
+      label,
+      userId: uid,
+    });
   } catch (err) {
     return fail(err, "Kon de voorraad niet inboeken.");
   }
   revalidatePurchases(id);
   revalidatePath(`/materials/${materialId}`);
   revalidatePath("/materials");
-  return { success: "Ingeboekt in de voorraad." };
+  return {
+    success: `Ingeboekt: +${booked.quantity.replace(".", ",")}.${
+      booked.remembered ? " Benaming onthouden voor de volgende keer." : ""
+    }`,
+  };
+}
+
+/** Forget a remembered supplier item name (supplier page). */
+export async function deleteSupplierItemAliasAction(
+  _prev: ActionState | undefined,
+  formData: FormData,
+): Promise<ActionState> {
+  if (!(await userId())) return NOT_SIGNED_IN;
+  try {
+    await deleteSupplierItemAlias(str(formData, "aliasId"));
+  } catch (err) {
+    return fail(err, "Kon de benaming niet verwijderen.");
+  }
+  const supplierId = str(formData, "supplierId");
+  if (supplierId) revalidatePath(`/suppliers/${supplierId}`);
+  revalidatePath("/materials", "layout");
+  return { success: "Verwijderd." };
 }
 
 /** "Geen voorraad" (skip=1) or undo it (skip=0). */
